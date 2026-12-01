@@ -2,7 +2,7 @@
   'use strict';
 
   const CFG = window.HEXA_CONFIG;
-  const BUILD = 'V13';
+  const BUILD = 'V14';
   const $ = id => document.getElementById(id);
   const now = () => new Date();
   const fmtMoney = n => n == null || !Number.isFinite(n) ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
@@ -554,12 +554,13 @@
 
   function setTarget() {
     const p=selectedProcedure();
-    $('target').value=p.target.toLocaleString('en-IN');
+    $('target').value=p.target>0 ? p.target.toLocaleString('en-IN') : '';
+    $('target').placeholder=p.requiresTarget ? 'Enter agreed target bill' : '';
     $('target-note').textContent=p.note;
   }
   function targetValue() {
     const n=Number(String($('target').value||'').replace(/[^0-9.]/g,''));
-    return Number.isFinite(n)&&n>0?n:selectedProcedure().target;
+    return Number.isFinite(n)&&n>0 ? n : (selectedProcedure().target || null);
   }
 
   function renderKpis() {
@@ -828,6 +829,16 @@
       return;
     }
     const proc=selectedProcedure(), target=targetValue();
+    if (proc.requiresTarget && !(target>0)) {
+      state.currentResults=[]; state.lastSearch=null;
+      $('export-btn').disabled=true;
+      $('result-subtitle').textContent='Enter an agreed target bill to compare balloon procedure hospitals.';
+      $('recommendations').innerHTML='<div class="empty-state">Please enter a positive <strong>Target Bill</strong> for this balloon procedure. No commercial target is preset.</div>';
+      $('deduction-table').innerHTML='<div class="detail-empty">Enter target bill and run a search.</div>';
+      renderPanelConflicts([],insurer,tpa);
+      clearMap();
+      return;
+    }
     const pin=$('pincode').value.trim(); const uc=pinCoord(pin);
     const radius=$('radius').value?Number($('radius').value):null;
     const includeRestricted=$('include-restricted').checked;

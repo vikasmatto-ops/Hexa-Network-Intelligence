@@ -15,3 +15,36 @@ main{flex:1;min-width:0;padding:0 24px 34px;max-width:1650px;margin:0 auto;width
 
 /* V11: planner hospital search + panel conflict visibility */
 .hospital-filter{grid-column:span 2}.panel-conflicts{margin-top:10px;border:1px solid #f2c879;background:#fff9ed;border-radius:10px;padding:11px 12px}.panel-conflicts[hidden]{display:none}.panel-conflict-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:8px}.panel-conflict-head strong{font-size:11px;color:#8a5700}.panel-conflict-head span{font-size:9px;color:#9a7440}.panel-conflict-list{display:grid;gap:7px}.panel-conflict-row{display:grid;grid-template-columns:minmax(250px,2fr) minmax(150px,1fr) minmax(150px,1fr) minmax(170px,1fr);gap:10px;align-items:center;background:#fff;border:1px solid #f2dfb5;border-radius:8px;padding:9px 10px}.panel-conflict-row strong{font-size:11px;color:#29394e}.panel-conflict-row small{display:block;font-size:8.5px;color:#8793a3;margin-top:2px}.panel-no{display:inline-flex;align-items:center;gap:4px;color:#b63b32;font-size:9px;font-weight:800}.history-proof{font-size:9px;color:#4b5d72}.history-proof b{display:block;color:#26384d;font-size:10px}.verify-note{font-size:8.5px;color:#8c641b}.filters-grid .hospital-filter input{width:100%}@media(max-width:1100px){.hospital-filter{grid-column:span 2}.panel-conflict-row{grid-template-columns:1fr 1fr}}@media(max-width:760px){.hospital-filter{grid-column:span 1}.panel-conflict-row{grid-template-columns:1fr}}
+
+/* V17 — Evidence-forward recommendation layout */
+.v17-card-evidence{grid-column:1/-1;margin-top:8px;padding:10px 12px;background:#f7fafc;border:1px solid #e2e8f0;border-radius:9px;font-size:11px;line-height:1.65;color:#334155;min-width:0}
+.v17-card-evidence>div:not(:first-child){margin-top:3px;overflow-wrap:anywhere}
+.v17-card-evidence b{color:#172235}
+.v17-card-evidence>small{display:block;margin-top:5px;color:#64748b;font-size:10px}
+.v17-counts{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.v17-counts span{background:#e9f4fc;border:1px solid #d1e7f6;border-radius:20px;padding:2px 9px;color:#0d5b83;font-weight:600}
+.v17-counts b{font-size:12px}
+.v17-evidence-panel{margin-top:20px;padding:14px;border:1px solid #dbe5ee;border-radius:12px;background:#fff}
+.v17-evidence-panel h3{margin:8px 0 12px;color:#132840;font-size:15px}
+.v17-explainer,.v17-table-note{color:#57687c;font-size:12px;line-height:1.5;margin:6px 0 12px}
+.v17-evidence-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:13px 0 18px}
+.v17-evidence-totals>div{padding:12px 10px;border-radius:9px;border:1px solid #dce9f5;background:#f2f7fc;min-width:0}
+.v17-evidence-totals b{display:block;color:#0c6597;font-size:22px}
+.v17-evidence-totals span{color:#53657c;display:block;font-size:11px;margin-top:3px}
+.v17-aggregate{display:grid;grid-template-columns:170px minmax(0,1fr);gap:14px;align-items:start;padding:10px 0;border-top:1px solid #edf0f4;font-size:12px}
+.v17-aggregate>strong{color:#263850}
+.v17-aggregate>div{display:flex;gap:5px;flex-wrap:wrap}
+.v17-summary-pill{display:inline-block;background:#eff6ff;color:#173a60;border:1px solid #dbeafe;border-radius:16px;padding:3px 8px;font-size:11px}
+.v17-summary-pill b{color:#075c9b;margin-left:3px}
+.v17-summary-pill.muted{color:#6b7280;background:#f8fafc}
+.v17-evidence-group{border:1px solid #e0e8f1;border-radius:8px;margin:8px 0;overflow:hidden;background:white}
+.v17-evidence-group>summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;padding:12px;background:#f5f9fd;font-size:12px}
+.v17-evidence-group>summary>span{color:#0e729d;font-weight:700}
+.v17-case-scroll{overflow-x:auto;max-width:100%}
+.v17-case-table{border-collapse:collapse;width:100%;min-width:920px;text-align:left;font-size:11px}
+.v17-case-table th,.v17-case-table td{border-bottom:1px solid #edf1f5;padding:8px 9px;vertical-align:top}
+.v17-case-table thead{background:#f8fafc;color:#54657c}
+.v17-case-table td small{display:block;color:#8490a0;margin-top:3px}
+.v17-evidence-group .v17-table-note{margin:10px}
+#show-all-btn[hidden]{display:none}
+@media(max-width:760px){.v17-evidence-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.v17-aggregate{grid-template-columns:1fr;gap:6px}.v17-card-evidence{font-size:11px}}

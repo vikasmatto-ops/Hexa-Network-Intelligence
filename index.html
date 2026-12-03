@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="styles.css?v=13" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
 <div class="shell">
@@ -74,7 +74,8 @@
           <p id="result-subtitle">Select case details to rank 4–5 suitable hospitals.</p>
         </div>
         <div class="results-actions">
-          <select id="sort-by"><option value="best">Best Business Outcome</option><option value="ats">Highest ATS</option><option value="approval-amount">Highest Approval Amount</option><option value="deduction">Lowest Deduction</option><option value="approval">Highest Approval %</option><option value="recent">Most Recent Evidence</option><option value="distance">Nearest</option></select>
+          <select id="sort-by"><option value="best">Best Business Outcome</option><option value="evidence">Evidence Strength</option><option value="ats">Highest ATS</option><option value="approval-amount">Highest Approval Amount</option><option value="deduction">Lowest Deduction</option><option value="approval">Highest Approval %</option><option value="recent">Most Recent Evidence</option><option value="distance">Nearest</option></select>
+          <button id="show-all-btn" class="btn secondary" type="button" hidden>Show all</button>
           <button id="export-btn" class="btn secondary" disabled>Export</button>
         </div>
       </div>
@@ -134,6 +135,6 @@
 <script src="https://vikasmatto-ops.github.io/Hexa-KYP-Dashboard-/pincodes.js?v=36"></script>
 <script src="config.js?v=13"></script>
 <script src="targets.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

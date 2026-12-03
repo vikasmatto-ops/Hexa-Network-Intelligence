@@ -2,7 +2,7 @@
   'use strict';
 
   const CFG = window.HEXA_CONFIG;
-  const BUILD = 'V16';
+  const BUILD = 'V17';
   const $ = id => document.getElementById(id);
   const now = () => new Date();
   const fmtMoney = n => n == null || !Number.isFinite(n) ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
@@ -25,7 +25,7 @@
 
   const state = {
     hospitals: [], cases: [], insurers: [], tpas: [], unmatchedCases: 0,
-    currentResults: [], lastSearch: null, map: null, markers: [], loadedAt: null
+    currentResults: [], lastSearch: null, showAllResults: false, map: null, markers: [], loadedAt: null
   };
 
   function parseCSV(text) {
@@ -224,6 +224,7 @@
         ipd:String(get(r,'IPD ID')||'').trim(),
         procedure:String(get(r,'Procedure')||'').trim(),
         category:String(get(r,'Category')||'').trim(),
+        diagnosis:String(get(r,'Condition')||'').trim(),
         hospitalName:h, hospitalKey:hospitalKey(h), hospitalSignature:hospitalSignature(h),
         city:String(get(r,'City')||'').trim(), cityBucket:String(get(r,'City Bucket')||'').trim(),
         insurer:String(get(r,'Insurance Name')||'').trim(), tpa:String(get(r,'TPA Name')||'').trim(),
@@ -529,6 +530,10 @@
 
   function sortResults(results,sortBy) {
     const arr=results.slice();
+    if(sortBy==='evidence') return arr.sort((a,b)=>{
+      const A=evidenceStrength(a),B=evidenceStrength(b);
+      return B.exact-A.exact || B.exactTotal-A.exactTotal || B.insurer-A.insurer || B.insurerTotal-A.insurerTotal || B.procedure-A.procedure || (b.businessScore??-999)-(a.businessScore??-999);
+    });
     if(sortBy==='distance') return arr.sort((a,b)=>(a.dist??9999)-(b.dist??9999) || (b.businessScore??-999)-(a.businessScore??-999));
     if(sortBy==='deduction') return arr.sort((a,b)=>(a.avgGapPct??999)-(b.avgGapPct??999) || (b.businessScore??-999)-(a.businessScore??-999));
     if(sortBy==='recent') return arr.sort((a,b)=>(b.lastExact?.getTime()||b.lastProc?.getTime()||0)-(a.lastExact?.getTime()||a.lastProc?.getTime()||0));
@@ -622,15 +627,108 @@
     return `<span class="evidence-tag e${r.ev.rank}">${n} evidence</span>`;
   }
 
+  // These categories are mutually exclusive, so exact cases are never counted twice.
+  function evidenceGroups(r) {
+    const exact=r.ev.exact||[], sameInsurer=r.ev.insurerOnly||[];
+    const exactSet=new Set(exact), insurerSet=new Set(sameInsurer);
+    return {
+      exact,
+      insurerOther:sameInsurer.filter(c=>!exactSet.has(c)),
+      otherInsurer:r.procCases.filter(c=>!insurerSet.has(c))
+    };
+  }
+
+  function fieldCounts(rows,field) {
+    const counts=new Map();
+    rows.forEach(c=>{
+      const s=String(c?.[field]||'').trim().replace(/\s+/g,' ');
+      if(s) counts.set(s,(counts.get(s)||0)+1);
+    });
+    return [...counts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+  }
+
+  // Diagnoses are shown in aggregate, not linked to exact dates or case identifiers.
+  // Suppress single-case diagnosis labels on this publicly hosted dashboard.
+  function fieldSummary(rows,field,limit=2,sensitive=false) {
+    const items=fieldCounts(rows,field).filter(([,n])=>!sensitive||n>=2);
+    if(!items.length) return sensitive?'Not shown (small sample)':'No source data';
+    return items.slice(0,limit).map(([name,n])=>`${name} (${n})`).join(' · ')
+      +(items.length>limit?` · +${items.length-limit} more`:'');
+  }
+
+  function evidenceStrength(r) {
+    const g=evidenceGroups(r);
+    const exactUsable=g.exact.filter(c=>c.bill>0&&c.approval!=null).length;
+    const insurerUsable=g.insurerOther.filter(c=>c.bill>0&&c.approval!=null).length;
+    return {exact:exactUsable,exactTotal:g.exact.length,insurer:insurerUsable,insurerTotal:g.insurerOther.length,procedure:g.otherInsurer.length};
+  }
+
+  function caseMonth(c){
+    return c.dod instanceof Date && !Number.isNaN(c.dod.getTime())
+      ? c.dod.toLocaleDateString('en-IN',{month:'short',year:'numeric'}) : 'Date unavailable';
+  }
+
+  function renderEvidenceDetails(r) {
+    const groups=evidenceGroups(r);
+    const parts=[
+      {title:'Exact insurer + TPA',label:'Exact',rows:groups.exact},
+      {title:'Same insurer, other TPA',label:'Insurer fallback',rows:groups.insurerOther},
+      {title:'Other insurers, same procedure',label:'Procedure fallback',rows:groups.otherInsurer}
+    ];
+    const cell=(value)=>esc(value||'—');
+    const summary=(field,sensitive=false)=>{
+      const items=fieldCounts(r.procCases,field);
+      const visible=items.filter(([,count])=>!sensitive||count>=2);
+      const hidden=items.filter(([,count])=>sensitive&&count<2).reduce((s,[,n])=>s+n,0);
+      return visible.length||hidden
+        ? visible.slice(0,12).map(([value,n])=>`<span class="v17-summary-pill">${cell(value)} <b>${n}</b></span>`).join('')
+          +(visible.length>12?`<span class="v17-summary-pill">+${visible.length-12} more</span>`:'')
+          +(hidden?`<span class="v17-summary-pill muted">${hidden} single-case diagnosis entry/entries withheld</span>`:'')
+        : '<span class="muted">No values recorded</span>';
+    };
+    const lines=parts.map(group=>{
+      const sorted=group.rows.slice().sort((a,b)=>(b.dod?.getTime()||0)-(a.dod?.getTime()||0));
+      const max=20;
+      const table=sorted.slice(0,max).map((c,i)=>{
+        const deduction=c.bill>0 && c.approval!=null ? Math.max(0,c.bill-c.approval)/c.bill*100 : null;
+        return `<tr><td>${i+1}</td><td>${cell(caseMonth(c))}</td><td>${cell(c.category)}</td><td>${cell(c.procedure)}</td><td>${cell(c.insurer)}<small>${cell(c.tpa)}</small></td><td>${cell(sourceBillStatus(c))}</td><td>${fmtMoney(c.approval)}</td><td>${deduction==null?'—':deduction.toFixed(1)+'%'}</td></tr>`;
+      }).join('');
+      return `<details class="v17-evidence-group" ${group.label==='Exact'?'open':''}>
+        <summary><strong>${cell(group.title)}</strong><span>${group.rows.length} case${group.rows.length===1?'':'s'}</span></summary>
+        ${table?`<div class="v17-case-scroll"><table class="v17-case-table"><thead><tr><th>#</th><th>Month</th><th>Category</th><th>Source procedure</th><th>Insurer / TPA</th><th>Bill</th><th>Approval</th><th>Deduction</th></tr></thead><tbody>${table}</tbody></table></div>
+          ${sorted.length>max?`<p class="v17-table-note">Showing the latest ${max} of ${sorted.length} cases in this group.</p>`:''}`
+          :'<div class="detail-empty compact">No cases for this evidence group.</div>'}
+      </details>`;
+    }).join('');
+    return `<section class="v17-evidence-panel">
+      <h3>Historical procedure & diagnosis analysis</h3>
+      <p class="v17-explainer">All numbers below relate to the selected procedure at this hospital. Evidence categories are mutually exclusive. Planning ATS/approval above use <b>${cell(r.ev.level)}</b> (${r.rows.length} case${r.rows.length===1?'':'s'}), which may not be the exact selected insurer and TPA.</p>
+      <div class="v17-evidence-totals">
+        <div><b>${groups.exact.length}</b><span>Exact insurer + TPA</span></div>
+        <div><b>${groups.insurerOther.length}</b><span>Same insurer · other TPA</span></div>
+        <div><b>${groups.otherInsurer.length}</b><span>Other insurers · same procedure</span></div>
+        <div><b>${r.procCases.length}</b><span>All selected-procedure cases</span></div>
+      </div>
+      <div class="v17-aggregate"><strong>Categories</strong><div>${summary('category')}</div></div>
+      <div class="v17-aggregate"><strong>Recorded procedures</strong><div>${summary('procedure')}</div></div>
+      <div class="v17-aggregate"><strong>Recorded diagnoses (Condition)</strong><div>${summary('diagnosis',true)}</div></div>
+      <h3>De-identified case evidence</h3>
+      <p class="v17-table-note">Case numbers here are display-only, not IPDs. Dates are limited to month/year. Diagnoses are aggregated above, rather than linked to individual cases, because this site is publicly accessible.</p>
+      ${lines}
+    </section>`;
+  }
+
   function renderResults(rawResults) {
     const sorted=sortResults(rawResults,$('sort-by').value);
     state.currentResults=sorted;
     $('export-btn').disabled=!sorted.length;
-    const shown=sorted.slice(0,5);
+    const shown=state.showAllResults?sorted:sorted.slice(0,5);
+    const moreBtn=$('show-all-btn');
+    if(moreBtn){moreBtn.hidden=sorted.length<=5;moreBtn.textContent=state.showAllResults?'Show top 5':`Show all ${sorted.length}`;}
     const hardExcluded=state.lastSearch?.hardExcluded||0;
     const targetMode=state.lastSearch?.proc?.targetDisabled ? ' · Target billing off; ranked by historical ATS, approval and deductions' : '';
     $('result-subtitle').textContent=sorted.length
-      ? `${sorted.length} eligible partner hospitals · showing ${Math.min(5,sorted.length)} best options${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}${targetMode}.`
+      ? `${sorted.length} eligible partner hospitals · showing ${shown.length} ${state.showAllResults?'options':'best options'}${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}${targetMode}.`
       : `No eligible partner hospital found${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}${targetMode}.`;
 
     if(!sorted.length){
@@ -661,7 +759,14 @@
         <div class="metric"><span>${r.ev.rank===3?'Exact-combo ':r.ev.rank===2?'Insurer-match ':'Procedure-history '}${r.useBase?'avg base ATS':'avg bill / ATS'}</span><strong>${fmtMoney(r.avgBill)}</strong><div class="subline ${resultVarianceClass(r.avgBill!=null&&state.lastSearch?.target?(r.avgBill-state.lastSearch.target)/state.lastSearch.target*100:null)}">${targetOutcomeText(r)}</div></div>
         <div class="metric"><span>${r.ev.rank===3?'Exact-combo ':r.ev.rank===2?'Insurer-match ':'Procedure-history '}avg approval</span><strong>${fmtMoney(r.avgApproval)}</strong><div class="subline">${r.avgApprovalPct==null?'—':r.avgApprovalPct.toFixed(0)+'% avg realization'}</div></div>
         <div class="metric"><span>Avg deduction</span><strong class="risk-${riskClass}">${r.avgGapPct==null?'—':r.avgGapPct.toFixed(1)+'%'}</strong><div class="subline">${fmtMoney(r.avgGap)}</div></div>
-        <div class="history-lines"><strong>Exact combo: ${r.ev.exact.length}${latestExactRow?.ipd?` · IPD ${esc(latestExactRow.ipd)}`:''}</strong><small>Last exact: ${fmtDate(r.lastExact)} · Confidence ${esc(r.conf)}</small><small>Planning basis: ${esc(r.ev.level)} · n=${r.rows.length}</small></div>
+        <div class="history-lines"><strong>Exact combo: ${r.ev.exact.length}</strong><small>Last exact: ${fmtDate(r.lastExact)} · Confidence ${esc(r.conf)}</small><small>Planning basis: ${esc(r.ev.level)} · n=${r.rows.length}</small></div>
+        <div class="v17-card-evidence">
+          <div class="v17-counts"><span><b>${evidenceGroups(r).exact.length}</b> exact</span><span><b>${evidenceGroups(r).insurerOther.length}</b> insurer / other TPA</span><span><b>${evidenceGroups(r).otherInsurer.length}</b> other insurers</span></div>
+          <div><b>Category:</b> ${esc(fieldSummary(r.procCases,'category',2))}</div>
+          <div><b>Procedure:</b> ${esc(fieldSummary(r.procCases,'procedure',2))}</div>
+          <div><b>Diagnosis:</b> ${esc(fieldSummary(r.procCases,'diagnosis',2,true))}</div>
+          <small>Click hospital to view evidence groups and de-identified case details</small>
+        </div>
       </article>`;
     }).join('');
 
@@ -776,25 +881,7 @@
             ${compQuality?`<div class="device-note"><strong>Component handling:</strong> ${esc(compQuality)}</div>`:''}
       ${comments?`<div class="warning-box ${r.restriction.severity==='hard'?'warning-hard':''}"><strong>Current operational comments — review before giving this option:</strong>\n${esc(comments)}</div>`:''}
 
-      <div class="recent-block exact-block">
-        <h3>Exact same procedure + hospital + insurer + TPA</h3>
-        <div class="exact-summary">${r.ev.exact.length?`${r.ev.exact.length} exact historical case${r.ev.exact.length===1?'':'s'} found. IPD numbers below are from ASP Data.`:'No exact historical case found for this insurer + TPA combination.'}</div>
-        ${exactRecent.length?`<div class="recent-table exact-table"><div class="recent-head"><span>IPD</span><span>Date</span><span>Insurer / TPA</span><span>Bill</span><span>Approval</span><span>Gap</span></div>${exactRecent.map(c=>{
-          const gp=c.bill&&c.approval!=null?Math.max(0,c.bill-c.approval)/c.bill*100:null;
-          const billMissing=c.bill==null;
-          return `<div class="recent-row ${billMissing?'source-missing-row':''}"><span><strong>${esc(c.ipd||'—')}</strong><small>ASP row ${c.sourceRow}</small></span><span>${fmtDate(c.dod)}</span><span>${esc(c.insurer)}<small>${esc(c.tpa||'—')}</small></span><span class="${billMissing?'source-missing':''}">${esc(sourceBillStatus(c))}</span><span>${fmtMoney(c.approval)}</span><span class="${gp!=null&&gp>=20?'danger-text':''}">${gp==null?'—':gp.toFixed(0)+'%'}</span></div>`;
-        }).join('')}</div>`:'<div class="detail-empty compact">No exact insurer + TPA case.</div>'}
-        ${r.ev.exact.some(c=>c.bill==null)?`<div class="source-warning"><strong>Why some Bill Amounts are blank:</strong> the ASP source itself contains <code>##########</code> in Bill Amount for those IPDs, so the dashboard cannot recover a number that is not present in the source feed.</div>`:''}
-      </div>
-
-      ${r.ev.rank<3?`<div class="recent-block fallback-block">
-        <h3>Fallback planning evidence used for ranking</h3>
-        <div class="exact-summary">Exact-combo billing evidence was insufficient, so ranking uses <strong>${esc(r.ev.level)}</strong>. This is a benchmark only, not the exact insurer + TPA history.</div>
-        ${planningRecent.length?`<div class="recent-table"><div class="recent-head fallback-head"><span>IPD</span><span>Date</span><span>Insurer / TPA</span><span>Bill</span><span>Approval</span><span>Gap</span></div>${planningRecent.map(c=>{
-          const gp=c.bill&&c.approval!=null?Math.max(0,c.bill-c.approval)/c.bill*100:null;
-          return `<div class="recent-row fallback-row"><span><strong>${esc(c.ipd||'—')}</strong></span><span>${fmtDate(c.dod)}</span><span>${esc(c.insurer)}<small>${esc(c.tpa||'—')}</small></span><span>${fmtMoney(c.bill)}</span><span>${fmtMoney(c.approval)}</span><span class="${gp!=null&&gp>=20?'danger-text':''}">${gp==null?'—':gp.toFixed(0)+'%'}</span></div>`;
-        }).join('')}</div>`:'<div class="detail-empty compact">No fallback planning rows.</div>'}
-      </div>`:''}`;
+      ${renderEvidenceDetails(r)}`;
   }
 
   function renderPanelConflicts(conflicts, insurer, tpa) {
@@ -809,7 +896,7 @@
         <span>${conflicts.length} hospital${conflicts.length===1?'':'s'} · verify panel before sharing with patient</span>
       </div>
       <div class="panel-conflict-list">${conflicts.map(x=>{
-        const latestIpd=x.latest?.ipd?` · IPD ${esc(x.latest.ipd)}`:'';
+        const latestIpd=''; // do not publish individual identifiers on GitHub Pages
         const reasons=[];
         if(x.status!=='Active') reasons.push(`Status ${esc(x.status)}`);
         if(String(x.insurerRaw).toLowerCase()!=='yes') reasons.push(`${esc(insurerShort)} = ${esc(x.insurerRaw)}`);
@@ -870,6 +957,7 @@
     const hospitalQuery=canonText($('planner-hospital')?.value || '');
     let hardExcluded=0;
 
+    state.showAllResults=false;
     const candidates=[];
     const conflicts=[];
     for(const h of state.hospitals){
@@ -907,10 +995,10 @@
   function exportOptions() {
     if(!state.currentResults.length || !state.lastSearch) return;
     const s=state.lastSearch;
-    const rows=[['Rank','Hospital','City','Pincode','Approx Distance km','Evidence','Comparable Cases','Last Exact Match','Last Procedure Case','Average Bill / ATS','Average Approval','Average Approval %','Average Deduction','Average Deduction %','Target','Target Variance %','Confidence','Current Restriction']];
-    state.currentResults.slice(0,5).forEach((r,i)=>rows.push([
+    const rows=[['Rank','Hospital','City','Pincode','Approx Distance km','Evidence','Comparable Cases','Last Exact Match','Last Procedure Case','Average Bill / ATS','Average Approval','Average Approval %','Average Deduction','Average Deduction %','Target','Target Variance %','Confidence','Current Restriction','Exact Matches','Same Insurer Other TPA','Other Insurers Same Procedure','Category Summary','Procedure Summary','Diagnosis Summary (Aggregated)']];
+    state.currentResults.forEach((r,i)=>rows.push([
       i+1,r.h.hospitalName,cityLabelFromKey(r.h.cityKey),r.h.pinCode,r.dist==null?'':r.dist.toFixed(1),r.ev.level,r.rows.length,fmtDate(r.lastExact),fmtDate(r.lastProc),
-      r.avgBill==null?'':Math.round(r.avgBill),r.avgApproval==null?'':Math.round(r.avgApproval),r.avgApprovalPct==null?'':r.avgApprovalPct.toFixed(1),r.avgGap==null?'':Math.round(r.avgGap),r.avgGapPct==null?'':r.avgGapPct.toFixed(1),s.target,r.avgVariance==null?'':r.avgVariance.toFixed(1),r.conf,r.restriction.label
+      r.avgBill==null?'':Math.round(r.avgBill),r.avgApproval==null?'':Math.round(r.avgApproval),r.avgApprovalPct==null?'':r.avgApprovalPct.toFixed(1),r.avgGap==null?'':Math.round(r.avgGap),r.avgGapPct==null?'':r.avgGapPct.toFixed(1),s.target,r.avgVariance==null?'':r.avgVariance.toFixed(1),r.conf,r.restriction.label,evidenceGroups(r).exact.length,evidenceGroups(r).insurerOther.length,evidenceGroups(r).otherInsurer.length,fieldSummary(r.procCases,'category',4),fieldSummary(r.procCases,'procedure',4),fieldSummary(r.procCases,'diagnosis',4,true)
     ]));
     const csv=rows.map(row=>row.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
     const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}); const url=URL.createObjectURL(blob);
@@ -921,7 +1009,8 @@
   function resetPlanner() {
     $('city').selectedIndex=0; if($('planner-hospital')) $('planner-hospital').value=''; $('pincode').value=''; $('radius').value='25'; $('procedure').selectedIndex=0; setTarget(); $('insurer').selectedIndex=0; $('tpa').selectedIndex=0;
     $('active-only').checked=true; $('include-restricted').checked=false; $('sort-by').value='best';
-    state.currentResults=[]; state.lastSearch=null; $('export-btn').disabled=true;
+    state.currentResults=[]; state.lastSearch=null; state.showAllResults=false; $('export-btn').disabled=true;
+    if($('show-all-btn')) $('show-all-btn').hidden=true;
     $('recommendations').innerHTML='<div class="empty-state">Choose filters and click <strong>Find Hospitals</strong>.</div>';
     $('deduction-table').innerHTML='<div class="detail-empty">Run a search to identify deduction-heavy hospitals.</div>';
     $('hospital-detail').innerHTML='<div class="detail-empty">Historical economics, exact-match recency, device information and current comments will appear here.</div>';
@@ -957,6 +1046,7 @@
     $('city').addEventListener('change',()=>{ if($('planner-hospital')) $('planner-hospital').value=''; updatePlannerHospitalList(); });
     $('hospital-search').addEventListener('input',e=>renderHospitalTable(e.target.value));
     $('sort-by').addEventListener('change',()=>state.currentResults.length&&renderResults(state.currentResults));
+    $('show-all-btn')?.addEventListener('click',()=>{state.showAllResults=!state.showAllResults;renderResults(state.currentResults);});
     $('export-btn').addEventListener('click',exportOptions);
     $('refresh-btn').addEventListener('click',()=>loadData(true));
     $('detail-close').addEventListener('click',()=>{ $('detail-wrap').classList.remove('open'); $('detail-wrap').setAttribute('aria-hidden','true'); });

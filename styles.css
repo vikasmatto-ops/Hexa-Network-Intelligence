@@ -48,3 +48,8 @@ main{flex:1;min-width:0;padding:0 24px 34px;max-width:1650px;margin:0 auto;width
 .v17-evidence-group .v17-table-note{margin:10px}
 #show-all-btn[hidden]{display:none}
 @media(max-width:760px){.v17-evidence-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.v17-aggregate{grid-template-columns:1fr;gap:6px}.v17-card-evidence{font-size:11px}}
+
+/* V18: last-case IPD clarity, without widening recommendation columns */
+.history-lines .v18-ipd-highlight{color:#0f6b9f;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
+.v17-case-table th:first-child,.v17-case-table .v18-ipd-cell{min-width:98px;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:700}
+.v17-case-table .v18-ipd-cell{color:#0e709f}

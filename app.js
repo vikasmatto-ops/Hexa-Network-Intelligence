@@ -2,7 +2,7 @@
   'use strict';
 
   const CFG = window.HEXA_CONFIG;
-  const BUILD = 'V17';
+  const BUILD = 'V18';
   const $ = id => document.getElementById(id);
   const now = () => new Date();
   const fmtMoney = n => n == null || !Number.isFinite(n) ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
@@ -663,6 +663,15 @@
     return {exact:exactUsable,exactTotal:g.exact.length,insurer:insurerUsable,insurerTotal:g.insurerOther.length,procedure:g.otherInsurer.length};
   }
 
+  // Most recent source case with a recorded IPD. Missing dates are sorted last;
+  // source row breaks ties, which also handles equal-date discharges.
+  function latestIpdCase(rows){
+    return (rows||[]).filter(c=>String(c?.ipd||'').trim()).slice().sort((a,b)=>{
+      const time=c=>c?.dod instanceof Date && Number.isFinite(c.dod.getTime()) ? c.dod.getTime() : -Infinity;
+      return time(b)-time(a) || (Number(b.sourceRow)||0)-(Number(a.sourceRow)||0);
+    })[0]||null;
+  }
+
   function caseMonth(c){
     return c.dod instanceof Date && !Number.isNaN(c.dod.getTime())
       ? c.dod.toLocaleDateString('en-IN',{month:'short',year:'numeric'}) : 'Date unavailable';
@@ -691,11 +700,11 @@
       const max=20;
       const table=sorted.slice(0,max).map((c,i)=>{
         const deduction=c.bill>0 && c.approval!=null ? Math.max(0,c.bill-c.approval)/c.bill*100 : null;
-        return `<tr><td>${i+1}</td><td>${cell(caseMonth(c))}</td><td>${cell(c.category)}</td><td>${cell(c.procedure)}</td><td>${cell(c.insurer)}<small>${cell(c.tpa)}</small></td><td>${cell(sourceBillStatus(c))}</td><td>${fmtMoney(c.approval)}</td><td>${deduction==null?'—':deduction.toFixed(1)+'%'}</td></tr>`;
+        return `<tr><td class="v18-ipd-cell">${cell(c.ipd)}</td><td>${cell(caseMonth(c))}</td><td>${cell(c.category)}</td><td>${cell(c.procedure)}</td><td>${cell(c.insurer)}<small>${cell(c.tpa)}</small></td><td>${cell(sourceBillStatus(c))}</td><td>${fmtMoney(c.approval)}</td><td>${deduction==null?'—':deduction.toFixed(1)+'%'}</td></tr>`;
       }).join('');
       return `<details class="v17-evidence-group" ${group.label==='Exact'?'open':''}>
         <summary><strong>${cell(group.title)}</strong><span>${group.rows.length} case${group.rows.length===1?'':'s'}</span></summary>
-        ${table?`<div class="v17-case-scroll"><table class="v17-case-table"><thead><tr><th>#</th><th>Month</th><th>Category</th><th>Source procedure</th><th>Insurer / TPA</th><th>Bill</th><th>Approval</th><th>Deduction</th></tr></thead><tbody>${table}</tbody></table></div>
+        ${table?`<div class="v17-case-scroll"><table class="v17-case-table"><thead><tr><th>IPD</th><th>Month</th><th>Category</th><th>Source procedure</th><th>Insurer / TPA</th><th>Bill</th><th>Approval</th><th>Deduction</th></tr></thead><tbody>${table}</tbody></table></div>
           ${sorted.length>max?`<p class="v17-table-note">Showing the latest ${max} of ${sorted.length} cases in this group.</p>`:''}`
           :'<div class="detail-empty compact">No cases for this evidence group.</div>'}
       </details>`;
@@ -712,8 +721,8 @@
       <div class="v17-aggregate"><strong>Categories</strong><div>${summary('category')}</div></div>
       <div class="v17-aggregate"><strong>Recorded procedures</strong><div>${summary('procedure')}</div></div>
       <div class="v17-aggregate"><strong>Recorded diagnoses (Condition)</strong><div>${summary('diagnosis',true)}</div></div>
-      <h3>De-identified case evidence</h3>
-      <p class="v17-table-note">Case numbers here are display-only, not IPDs. Dates are limited to month/year. Diagnoses are aggregated above, rather than linked to individual cases, because this site is publicly accessible.</p>
+      <h3>Historical case evidence with IPD</h3>
+      <p class="v17-table-note">IPD identifiers come directly from ASP Data (blank shown as —). Dates remain at month/year and diagnoses are aggregated separately. This GitHub Pages dashboard is public: IPDs shown here are not access-controlled. Move case-level information behind real staff authentication before sharing this URL externally.</p>
       ${lines}
     </section>`;
   }
@@ -746,7 +755,8 @@
       const riskClass=r.risk.key==='severe'?'high':r.risk.key;
       const insurerShort=insurer.replace(/(General|Health) Insurance.*/i,'').trim() || insurer;
       const tpaShort=/in[- ]?house|self/i.test(tpa)?'In-House / Self':tpa.replace(/Insurance TPA.*/i,'').trim() || tpa;
-      const latestExactRow=r.ev.exact.slice().sort((a,b)=>(b.dod?.getTime()||0)-(a.dod?.getTime()||0))[0] || null;
+      const latestExactIpd=latestIpdCase(r.ev.exact);
+      const latestProcedureIpd=latestIpdCase(r.procCases);
       return `<article class="rec-card ${i===0?'selected':''} ${r.avgGapPct!=null&&r.avgGapPct>=CFG.DEDUCTION_HIGH_PCT?'deduction-alert':''}" data-index="${i}">
         <div class="rank ${i===0?'top':''}">${i+1}</div>
         <div class="rec-hospital">
@@ -759,13 +769,13 @@
         <div class="metric"><span>${r.ev.rank===3?'Exact-combo ':r.ev.rank===2?'Insurer-match ':'Procedure-history '}${r.useBase?'avg base ATS':'avg bill / ATS'}</span><strong>${fmtMoney(r.avgBill)}</strong><div class="subline ${resultVarianceClass(r.avgBill!=null&&state.lastSearch?.target?(r.avgBill-state.lastSearch.target)/state.lastSearch.target*100:null)}">${targetOutcomeText(r)}</div></div>
         <div class="metric"><span>${r.ev.rank===3?'Exact-combo ':r.ev.rank===2?'Insurer-match ':'Procedure-history '}avg approval</span><strong>${fmtMoney(r.avgApproval)}</strong><div class="subline">${r.avgApprovalPct==null?'—':r.avgApprovalPct.toFixed(0)+'% avg realization'}</div></div>
         <div class="metric"><span>Avg deduction</span><strong class="risk-${riskClass}">${r.avgGapPct==null?'—':r.avgGapPct.toFixed(1)+'%'}</strong><div class="subline">${fmtMoney(r.avgGap)}</div></div>
-        <div class="history-lines"><strong>Exact combo: ${r.ev.exact.length}</strong><small>Last exact: ${fmtDate(r.lastExact)} · Confidence ${esc(r.conf)}</small><small>Planning basis: ${esc(r.ev.level)} · n=${r.rows.length}</small></div>
+        <div class="history-lines"><strong>Exact combo: ${r.ev.exact.length}</strong><small>Last exact IPD: <b class="v18-ipd-highlight">${esc(latestExactIpd?.ipd||'—')}</b> · ${fmtDate(latestExactIpd?.dod||null)}</small><small>Last procedure IPD: <b class="v18-ipd-highlight">${esc(latestProcedureIpd?.ipd||'—')}</b> · ${fmtDate(latestProcedureIpd?.dod||null)}</small><small>Confidence ${esc(r.conf)} · Planning basis: ${esc(r.ev.level)} · n=${r.rows.length}</small></div>
         <div class="v17-card-evidence">
           <div class="v17-counts"><span><b>${evidenceGroups(r).exact.length}</b> exact</span><span><b>${evidenceGroups(r).insurerOther.length}</b> insurer / other TPA</span><span><b>${evidenceGroups(r).otherInsurer.length}</b> other insurers</span></div>
           <div><b>Category:</b> ${esc(fieldSummary(r.procCases,'category',2))}</div>
           <div><b>Procedure:</b> ${esc(fieldSummary(r.procCases,'procedure',2))}</div>
           <div><b>Diagnosis:</b> ${esc(fieldSummary(r.procCases,'diagnosis',2,true))}</div>
-          <small>Click hospital to view evidence groups and de-identified case details</small>
+          <small>Click hospital to see case-level IPDs and evidence groups (public dashboard).</small>
         </div>
       </article>`;
     }).join('');
@@ -804,6 +814,8 @@
     $('detail-title').textContent=`${r.h.hospitalName}`;
     const exactRecent=recentExactRows(r);
     const planningRecent=recentPlanningRows(r);
+    const latestExactIpd=latestIpdCase(r.ev.exact);
+    const latestProcedureIpd=latestIpdCase(r.procCases);
     const caseYears = cases => Object.entries(cases.reduce((counts,c)=>{
       const year=c.dod?.getFullYear();
       if(year) counts[year]=(counts[year]||0)+1;
@@ -844,6 +856,8 @@
           <div class="mini-row"><span>Evidence level</span><strong>${esc(r.ev.level)}</strong></div>
           <div class="mini-row"><span>All linked cases by year (all procedures/payers)</span><strong>${esc(linkedYearSummary)}</strong></div>
           <div class="mini-row"><span>Exact selected combo cases by year</span><strong>${esc(exactYearSummary)}</strong></div>
+          <div class="mini-row"><span>Latest exact IPD (selected insurer + TPA)</span><strong>${esc(latestExactIpd?.ipd||'—')}</strong></div>
+          <div class="mini-row"><span>Latest procedure IPD (any insurer/TPA)</span><strong>${esc(latestProcedureIpd?.ipd||'—')}</strong></div>
           <div class="mini-row"><span>Exact insurer + TPA cases</span><strong>${r.ev.exact.length}</strong></div>
           <div class="mini-row"><span>Exact cases with usable bill + approval</span><strong>${r.exactUsable.length}</strong></div>
           <div class="mini-row"><span>Planning evidence basis</span><strong>${esc(r.ev.level)}</strong></div>

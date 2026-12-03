@@ -2,7 +2,7 @@
   'use strict';
 
   const CFG = window.HEXA_CONFIG;
-  const BUILD = 'V14';
+  const BUILD = 'V16';
   const $ = id => document.getElementById(id);
   const now = () => new Date();
   const fmtMoney = n => n == null || !Number.isFinite(n) ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
@@ -319,7 +319,7 @@
     // from being interpreted as a hospital-wide hold for Sleeve Bariatric.
     const scopeGroups=[
       ['zip injury',/zip injury/],
-      ['circumcision',/circumcision|balanoposthitis/],
+      ['circumcision',/circumcision|circumsission|circumcission|balanoposthitis/],
       ['vascular',/vascular|varicose|venaseal|sclerotherapy|evlt|evla|thrombectomy/],
       ['bariatric',/bariatric|obesity|sleeve|gastric bypass|balloon|allurion/],
       ['proctology',/procto|piles|fistula|fissure|haemorrhoid|hemorrhoid/],
@@ -348,8 +348,9 @@
       if(explicitPositive){ reviewHit=true; continue; }
       if(!hasNeg && !trueGlobal) continue;
 
-      // Procedure-specific negative instruction for another procedure: ignore for this search.
-      if(hasOtherSpecificScope && !insurerHit) continue;
+      // A hold for a different procedure is not a hold for this procedure,
+      // even when the selected insurer is named in the same clause.
+      if(hasOtherSpecificScope) continue;
 
       const procRelevant=selectedProcHit || clauseScopes.some(x=>selectedScope.includes(x));
       if(!(trueGlobal || procRelevant || insurerHit)) continue;
@@ -496,6 +497,26 @@
     return {h,proc,procCases,rows,usable,ev,useBase,medBill,medTotalBill,medApproval,medSettlement,medComponent,approvalPct,gapPct,medGap,exactUsable,exactMedBill,exactMedApproval,exactGapPct,lastExact,lastProc,lastEvidence,dist,variance,restriction,risk,conf,score,businessScore,avgBill,avgTotalBill,avgApproval,avgApprovalPct,avgGapPct,avgGap,exactAvgBill,exactAvgApproval,avgVariance};
   }
 
+  function scoreTargetFreeRecommendations(candidates) {
+    const maxBill=Math.max(0,...candidates.map(r=>r.avgBill||0));
+    const maxApproval=Math.max(0,...candidates.map(r=>r.avgApproval||0));
+    candidates.forEach(r=>{
+      const atsIndex=maxBill>0 ? clamp((r.avgBill||0)/maxBill*100,0,100) : 0;
+      const approvalIndex=maxApproval>0 ? clamp((r.avgApproval||0)/maxApproval*100,0,100) : 0;
+      const sample=clamp(Math.log2(r.usable.length+1)*25,0,100);
+      const recencyDate=r.lastExact||r.lastEvidence||r.lastProc;
+      const recency=recencyDate?clamp(100-daysAgo(recencyDate)/4,0,100):20;
+      const deductionScore=r.avgGapPct==null?45:clamp(100-r.avgGapPct*2.5,0,100);
+      const distanceScore=r.dist==null?55:clamp(100-r.dist*2,0,100);
+      const evidenceBonus=r.ev.rank===3?8:r.ev.rank===2?3:r.ev.rank===1?0:-8;
+      let score=atsIndex*.40+approvalIndex*.35+sample*.10+deductionScore*.075+recency*.05+distanceScore*.025+evidenceBonus;
+      if(r.restriction.severity==='hard') score-=40;
+      if(r.restriction.severity==='review') score-=10;
+      r.businessScore=score;
+      r.score=score;
+    });
+  }
+
   function businessDominates(a,b) {
     // Sanity gate: if A has at least the same evidence quality, higher ATS,
     // higher absolute approval AND no worse deduction, A cannot rank below B.
@@ -552,15 +573,26 @@
     el.innerHTML=`<option value="">${esc(placeholder)}</option>`+items.map(item=>`<option value="${esc(valueFn(item))}">${esc(labelFn(item))}</option>`).join('');
   }
 
+  function syncTargetUI(){
+    const p=selectedProcedure();
+    const field=$('target');
+    // No target-based billing/scoring for balloon placement or removal.
+    const label=field.closest('label');
+    if(label) label.style.display=p.targetDisabled ? 'none' : '';
+    field.placeholder='';
+    if(p.targetDisabled) field.value='';
+    $('target-note').textContent=p.note;
+  }
   function setTarget() {
     const p=selectedProcedure();
     $('target').value=p.target>0 ? p.target.toLocaleString('en-IN') : '';
-    $('target').placeholder=p.requiresTarget ? 'Enter agreed target bill' : '';
-    $('target-note').textContent=p.note;
+    syncTargetUI();
   }
   function targetValue() {
+    const p=selectedProcedure();
+    if(p.targetDisabled) return null;
     const n=Number(String($('target').value||'').replace(/[^0-9.]/g,''));
-    return Number.isFinite(n)&&n>0 ? n : (selectedProcedure().target || null);
+    return Number.isFinite(n)&&n>0 ? n : (p.target || null);
   }
 
   function renderKpis() {
@@ -579,7 +611,8 @@
 
   function targetOutcomeText(r) {
     const target=state.lastSearch?.target;
-    if(r.avgBill==null || !target) return 'No usable bill';
+    if(r.avgBill==null) return 'No usable bill';
+    if(!target) return 'Historical ATS · no target applied';
     const diff=r.avgBill-target;
     return diff>=0 ? `${fmtMoney(diff)} above target` : `${fmtMoney(Math.abs(diff))} below target`;
   }
@@ -595,9 +628,10 @@
     $('export-btn').disabled=!sorted.length;
     const shown=sorted.slice(0,5);
     const hardExcluded=state.lastSearch?.hardExcluded||0;
+    const targetMode=state.lastSearch?.proc?.targetDisabled ? ' · Target billing off; ranked by historical ATS, approval and deductions' : '';
     $('result-subtitle').textContent=sorted.length
-      ? `${sorted.length} eligible partner hospitals · showing ${Math.min(5,sorted.length)} best options${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}.`
-      : `No eligible partner hospital found${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}.`;
+      ? `${sorted.length} eligible partner hospitals · showing ${Math.min(5,sorted.length)} best options${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}${targetMode}.`
+      : `No eligible partner hospital found${hardExcluded?` · ${hardExcluded} restricted option${hardExcluded===1?'':'s'} excluded`:''}${targetMode}.`;
 
     if(!sorted.length){
       $('recommendations').innerHTML='<div class="empty-state">No partner hospital passed the current City + Status + Insurer + TPA filters. Try widening distance or reviewing restricted hospitals.</div>';
@@ -829,16 +863,7 @@
       return;
     }
     const proc=selectedProcedure(), target=targetValue();
-    if (proc.requiresTarget && !(target>0)) {
-      state.currentResults=[]; state.lastSearch=null;
-      $('export-btn').disabled=true;
-      $('result-subtitle').textContent='Enter an agreed target bill to compare balloon procedure hospitals.';
-      $('recommendations').innerHTML='<div class="empty-state">Please enter a positive <strong>Target Bill</strong> for this balloon procedure. No commercial target is preset.</div>';
-      $('deduction-table').innerHTML='<div class="detail-empty">Enter target bill and run a search.</div>';
-      renderPanelConflicts([],insurer,tpa);
-      clearMap();
-      return;
-    }
+    // Balloon searches work with historical evidence even when no target is supplied.
     const pin=$('pincode').value.trim(); const uc=pinCoord(pin);
     const radius=$('radius').value?Number($('radius').value):null;
     const includeRestricted=$('include-restricted').checked;
@@ -867,6 +892,10 @@
       candidates.push(r);
     }
 
+    // Ranking without a target must still distinguish actual ATS and approval.
+    // Compare amounts relative to the best eligible evidence, rather than assigning
+    // the same arbitrary 25-point value to every hospital (V14 bug).
+    if(proc.targetDisabled) scoreTargetFreeRecommendations(candidates);
     conflicts.sort((a,b)=>b.exact.length-a.exact.length || (b.avgBill??0)-(a.avgBill??0));
     state.lastSearch={city,insurer,tpa,proc,target,pin,radius,hospitalQuery,hardExcluded};
     $('eligibility-foot').textContent=`Eligibility: Sheet 1 partner + ${$('active-only').checked?'active + ':''}insurer panel + TPA panel${uc&&radius?` + within ${radius} km when coordinates are available`:''}.${conflicts.length?` ${conflicts.length} historical panel conflict${conflicts.length===1?'':'s'} shown below.`:''}`;
@@ -966,6 +995,7 @@
         if([...$('insurer').options].some(o=>o.value===previous.insurer)) $('insurer').value=previous.insurer;
         if([...$('tpa').options].some(o=>o.value===previous.tpa)) $('tpa').value=previous.tpa;
         $('pincode').value=previous.pincode; $('radius').value=previous.radius; $('target').value=previous.target;
+        syncTargetUI(); // refresh must restore the correct target visibility for the selected procedure
         $('active-only').checked=previous.active; $('include-restricted').checked=previous.restricted; $('sort-by').value=previous.sort;
       }
       sync.textContent=`✓ Live · ${state.loadedAt.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})} · ${BUILD}`;
